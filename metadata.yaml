@@ -2,5 +2,7 @@ homepage: "https://www.bridgewell.com/"
 documentation: "https://github.com/bridgewell/gtm-template#readme"
 versions:
   # Newest version on top. sha = the GitHub commit that contains this version of template.tpl.
+  - sha: 406da929b5471283b41eab46f6ba91c26d165a73
+    changeNotes: Add an option to start cat.js declarative hooks (data-bw-api-hook), so XHR/fetch listeners no longer need a Custom HTML tag.
   - sha: 082be2ea6e7ba0e5b4219dad5e12ca0f4bd39422
     changeNotes: Initial release.
