@@ -146,6 +146,20 @@ ___TEMPLATE_PARAMETERS___
     ]
   },
   {
+    "type": "CHECKBOX",
+    "name": "declarativeHooks",
+    "checkboxText": "Enable declarative hooks (data-bw-api-hook)",
+    "simpleValueType": true,
+    "help": "After cat.js is loaded, start scanning the page for declarative hooks such as data-bw-api-hook, so XHR/fetch responses can be pushed to dataLayer without any inline JavaScript (works under a Content Security Policy without 'unsafe-inline' / 'unsafe-eval'). Only check this if the container declares such hooks.",
+    "enablingConditions": [
+      {
+        "paramName": "catJs",
+        "paramValue": true,
+        "type": "EQUALS"
+      }
+    ]
+  },
+  {
     "type": "GROUP",
     "name": "prepareThirdPartyData",
     "displayName": "Prepare Third-party Data for Beacon",
@@ -510,6 +524,10 @@ ___SANDBOXED_JS_FOR_WEB_TEMPLATE___
 
 const copyFromWindow = require('copyFromWindow');
 const setInWindow = require('setInWindow');
+const callInWindow = require('callInWindow');
+const callLater = require('callLater');
+const getType = require('getType');
+const logToConsole = require('logToConsole');
 const injectScript = require('injectScript');
 const createQueue = require('createQueue');
 const _bwqPush = createQueue('_bwq');
@@ -528,11 +546,6 @@ function initialize() {
   // load pixel.js if _bw doesn't exist (which means not initialized)
   if (!copyFromWindow('_bw')) {
     injectScript('https://img.scupio.com/js/pixel.js', data.gtmOnSuccess, data.gtmOnFailure, 'bwPixel');
-  }
-
-  // load cat.js if specified & catUtils doesn't exist
-  if (data.catJs && !copyFromWindow('catUtils')) {
-    injectScript('https://img.scupio.com/js/cat.js', data.gtmOnSuccess, data.gtmOnFailure, 'catJs');
   }
 
   // initialize
@@ -560,6 +573,34 @@ function initialize() {
       beaconParams.push(customObject);
     }
     _bwqPush(beaconParams);
+  }
+
+  // load cat.js if specified & catUtils doesn't exist; start declarative hooks (if checked) once catUtils is available.
+  // The hook start always runs asynchronously (callLater or the injectScript callback), after this tag has
+  // queued its pixel commands and reported success, so a failing start cannot drop them or fail the tag.
+  if (data.catJs) {
+    // cat.js does not start its declarative hook scan by itself; the template starts it.
+    // registerDeclarativeHooks is idempotent, so calling it on every fire is harmless.
+    const startDeclarativeHooks = function() {
+      if (!data.declarativeHooks) {
+        return;
+      }
+      if (getType(copyFromWindow('catUtils.registerDeclarativeHooks')) !== 'function') {
+        logToConsole('Bridgewell Pixel: this cat.js has no catUtils.registerDeclarativeHooks; declarative hooks not started');
+        return;
+      }
+      callInWindow('catUtils.registerDeclarativeHooks');
+    };
+    if (copyFromWindow('catUtils')) {
+      callLater(startDeclarativeHooks);
+    } else {
+      injectScript('https://img.scupio.com/js/cat.js', startDeclarativeHooks, function() {
+        if (data.declarativeHooks) {
+          logToConsole('Bridgewell Pixel: failed to load cat.js; declarative hooks not started');
+        }
+        data.gtmOnFailure();
+      }, 'catJs');
+    }
   }
 }
 
@@ -628,6 +669,24 @@ data.gtmOnSuccess();
 ___WEB_PERMISSIONS___
 
 [
+  {
+    "instance": {
+      "key": {
+        "publicId": "logging",
+        "versionId": "1"
+      },
+      "param": [
+        {
+          "key": "environments",
+          "value": {
+            "type": 1,
+            "string": "debug"
+          }
+        }
+      ]
+    },
+    "isRequired": true
+  },
   {
     "instance": {
       "key": {
@@ -795,6 +854,45 @@ ___WEB_PERMISSIONS___
                     "boolean": false
                   }
                 ]
+              },
+              {
+                "type": 3,
+                "mapKey": [
+                  {
+                    "type": 1,
+                    "string": "key"
+                  },
+                  {
+                    "type": 1,
+                    "string": "read"
+                  },
+                  {
+                    "type": 1,
+                    "string": "write"
+                  },
+                  {
+                    "type": 1,
+                    "string": "execute"
+                  }
+                ],
+                "mapValue": [
+                  {
+                    "type": 1,
+                    "string": "catUtils.registerDeclarativeHooks"
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  },
+                  {
+                    "type": 8,
+                    "boolean": false
+                  },
+                  {
+                    "type": 8,
+                    "boolean": true
+                  }
+                ]
               }
             ]
           }
@@ -860,6 +958,93 @@ scenarios:
     assertThat(pushed.length).isEqualTo(1);
     assertThat(pushed[0][0]).isEqualTo('init');
     assertApi('gtmOnSuccess').wasCalled();
+- name: Initialize starts declarative hooks after cat script loads
+  code: |-
+    windowValues._bw = {};
+    deferInject = true;
+    runCode({tagType: 'init', pixelId: 'P1', catJs: true, declarativeHooks: true});
+    assertThat(injected).isEqualTo(['https://img.scupio.com/js/cat.js']);
+    assertThat(called).isEqualTo([]);
+    windowValues.catUtils = hookedCatUtils();
+    pendingSuccesses[0]();
+    assertThat(called).isEqualTo(['catUtils.registerDeclarativeHooks']);
+    assertThat(logs).isEqualTo([]);
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Initialize starts declarative hooks asynchronously when cat script already loaded
+  code: |-
+    windowValues._bw = {};
+    windowValues.catUtils = hookedCatUtils();
+    runCode({tagType: 'init', pixelId: 'P1', catJs: true, declarativeHooks: true});
+    assertThat(injected).isEqualTo([]);
+    assertThat(called).isEqualTo([]);
+    assertApi('gtmOnSuccess').wasCalled();
+    runLaters();
+    assertThat(called).isEqualTo(['catUtils.registerDeclarativeHooks']);
+- name: Throwing hook start does not drop pixel commands or tag success
+  code: |-
+    windowValues._bw = {};
+    windowValues.catUtils = hookedCatUtils();
+    mock('callInWindow', function(path) {
+      called.push(path);
+      throw 'boom';
+    });
+    runCode({tagType: 'init', pixelId: 'P1', sendPageView: true, PageView: true, catJs: true, declarativeHooks: true});
+    assertThat(pushed.length).isEqualTo(3);
+    assertThat(pushed[2][0]).isEqualTo('prepareThirdPartyData');
+    assertApi('gtmOnSuccess').wasCalled();
+    assertThat(called).isEqualTo([]);
+- name: Initialize queues all pixel commands before starting declarative hooks
+  code: |-
+    windowValues._bw = {};
+    windowValues.catUtils = hookedCatUtils();
+    mock('callInWindow', function(path) {
+      called.push(path);
+      assertThat(pushed.length).isEqualTo(3);
+      assertThat(pushed[2][0]).isEqualTo('prepareThirdPartyData');
+    });
+    runCode({tagType: 'init', pixelId: 'P1', sendPageView: true, PageView: true, catJs: true, declarativeHooks: true});
+    runLaters();
+    assertThat(called).isEqualTo(['catUtils.registerDeclarativeHooks']);
+- name: Old cat script without registerDeclarativeHooks logs instead of calling
+  code: |-
+    windowValues._bw = {};
+    windowValues.catUtils = {};
+    runCode({tagType: 'init', pixelId: 'P1', catJs: true, declarativeHooks: true});
+    runLaters();
+    assertThat(called).isEqualTo([]);
+    assertThat(logs.length).isEqualTo(1);
+- name: Cat script load failure logs and does not start declarative hooks
+  code: |-
+    windowValues._bw = {};
+    deferInject = true;
+    runCode({tagType: 'init', pixelId: 'P1', catJs: true, declarativeHooks: true});
+    pendingFailures[0]();
+    assertThat(called).isEqualTo([]);
+    assertThat(logs.length).isEqualTo(1);
+    assertApi('gtmOnFailure').wasCalled();
+- name: Cat script load failure without declarative hooks does not log
+  code: |-
+    windowValues._bw = {};
+    deferInject = true;
+    runCode({tagType: 'init', pixelId: 'P1', catJs: true});
+    pendingFailures[0]();
+    assertThat(logs).isEqualTo([]);
+    assertApi('gtmOnFailure').wasCalled();
+- name: Initialize with cat script but declarative hooks unchecked
+  code: |-
+    windowValues._bw = {};
+    windowValues.catUtils = hookedCatUtils();
+    runCode({tagType: 'init', pixelId: 'P1', catJs: true});
+    runLaters();
+    assertThat(called).isEqualTo([]);
+    assertThat(logs).isEqualTo([]);
+- name: Declarative hooks ignored without cat script
+  code: |-
+    windowValues._bw = {};
+    runCode({tagType: 'init', pixelId: 'P1', declarativeHooks: true});
+    runLaters();
+    assertThat(injected).isEqualTo([]);
+    assertThat(called).isEqualTo([]);
 - name: Initialize prepares third-party data for checked events
   code: |-
     windowValues._bw = {};
@@ -955,6 +1140,8 @@ setup: |-
   const queueNames = [];
   let deferInject = false;
   const pendingFailures = [];
+  const pendingSuccesses = [];
+  const called = [];
   mock('createQueue', function(name) {
     queueNames.push(name);
     return function(item) { pushed.push(item); };
@@ -962,13 +1149,37 @@ setup: |-
   mock('injectScript', function(url, onSuccess, onFailure) {
     injected.push(url);
     if (deferInject) {
+      pendingSuccesses.push(onSuccess);
       pendingFailures.push(onFailure);
     } else {
       onSuccess();
     }
   });
   mock('copyFromWindow', function(key) {
-    return windowValues[key];
+    let value = windowValues;
+    key.split('.').forEach(function(part) {
+      value = value ? value[part] : undefined;
+    });
+    return value;
+  });
+  const laters = [];
+  const runLaters = function() {
+    while (laters.length > 0) {
+      laters.shift()();
+    }
+  };
+  mock('callLater', function(fn) {
+    laters.push(fn);
+  });
+  const logs = [];
+  mock('logToConsole', function(message) {
+    logs.push(message);
+  });
+  const hookedCatUtils = function() {
+    return {registerDeclarativeHooks: function() {}};
+  };
+  mock('callInWindow', function(path) {
+    called.push(path);
   });
   mock('setInWindow', function(key, value) {
     windowValues[key] = value;

@@ -38,6 +38,7 @@ One template, two tag types:
 | Is User Logged-in | No | `"true"` or `"false"`; not needed if any of the three fields above is set |
 | Also send PageView event | No | Checked by default |
 | Load cat.js utility library | No | Makes helper functions such as `catUtils.getPriceValue()` available |
+| Enable declarative hooks (data-bw-api-hook) | No | Shown when **Load cat.js utility library** is checked. Starts cat.js's declarative hook scan, so `data-bw-api-hook` declarations on the page can push XHR/fetch responses to `dataLayer` without inline JavaScript. Leave unchecked unless the container uses such declarations |
 | Prepare Third-party Data for Beacon | No | Check the events that will use the beacon mechanism (see **Use Beacon** below). If **Custom** is checked, its Custom Event Name is required and should match the Event tag's Custom Event Name |
 
 ## Event tag fields
@@ -75,7 +76,9 @@ Only when third-party data forwarding is enabled for the Pixel ID:
 | `script-src` | `https://dynamic.criteo.com` `https://s.yimg.com` `https://ad.tagtoo.co` |
 | `connect-src` / `img-src` | `https://www.facebook.com` |
 
-The template needs neither `'unsafe-inline'` nor `'unsafe-eval'`. If your policy relies on nonces,
+The template needs neither `'unsafe-inline'` nor `'unsafe-eval'`. For listeners that would otherwise need a
+Custom HTML tag (for example XHR/fetch API listeners), load cat.js and check **Enable declarative hooks** so
+cat.js runs the `data-bw-api-hook` declarations instead. If your policy relies on nonces,
 add `'strict-dynamic'`: `pixel.js` creates further script tags itself, and those do not carry the nonce.
 
 ## License
