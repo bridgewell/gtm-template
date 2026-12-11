@@ -2,5 +2,5 @@ homepage: "https://www.bridgewell.com/"
 documentation: "https://github.com/bridgewell/gtm-template#readme"
 versions:
   # Newest version on top. sha = the GitHub commit that contains this version of template.tpl.
-  - sha: TO_BE_FILLED
+  - sha: 082be2ea6e7ba0e5b4219dad5e12ca0f4bd39422
     changeNotes: Initial release.
